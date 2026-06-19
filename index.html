@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>XAUUSD Compounding & Risk Calculator</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 30px; max-width: 700px; }
+  input, button { padding: 8px; margin: 4px; }
+  input:read-only { background: #f0f0f0; color: #888; cursor: not-allowed; border: 1px solid #ccc; }
+  table { border-collapse: collapse; margin-top: 20px; width: 100%; }
+  th, td { border: 1px solid #ccc; padding: 6px 10px; }
+  th { background: #f5f5f5; }
+  .section { margin-bottom: 36px; }
+  .row { display: flex; align-items: center; margin: 6px 0; gap: 8px; }
+  .row label { width: 240px; flex-shrink: 0; }
+  .row input { width: 140px; }
+  .edit-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    background: #e8e8e8;
+    border: 1px solid #aaa;
+    border-radius: 4px;
+  }
+  .edit-btn.active {
+    background: #fff3cd;
+    border-color: #f0a500;
+    color: #7a5000;
+  }
+  .result-box {
+    background: #f0f7ff;
+    border: 1px solid #b0d0f0;
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-top: 16px;
+  }
+  .result-box h3 { margin: 0 0 10px 0; color: #1a4a80; }
+  .result-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 15px; }
+  .result-row span:last-child { font-weight: bold; color: #1a4a80; }
+  #saved-notice { color: green; font-size: 13px; margin-left: 8px; display: none; }
+  .locked-note { font-size: 12px; color: #999; margin-left: 4px; font-weight: normal; }
+</style>
+</head>
+<body>
+<h1>XAUUSD Compounding & Risk Calculator</h1>
+
+<!-- SECTION 1: Compounding Chart -->
+<div class="section">
+  <h2>1. Compounding Chart</h2>
+  <div class="row">
+    <label>Balance required for 0.01 lot:</label>
+    <input id="baseBalance" type="number" value="1000" readonly>
+    <button class="edit-btn" id="editBaseBalance" onclick="toggleEditField('baseBalance', 'editBaseBalance')">✏ Edit</button>
+    <span id="saved-notice">✔ Saved</span>
+  </div>
+  <button onclick="generateChart()" style="margin-top:8px;">Generate Chart</button>
+  <div id="chart"></div>
+</div>
+
+<!-- SECTION 2: Calibration -->
+<div class="section">
+  <h2>2. Calibration <span class="locked-note">(reference trade — locked)</span></h2>
+  <div class="row">
+    <label>Sample Lot Size:</label>
+    <input id="sampleLot" type="number" step="0.01" value="0.03" readonly>
+    <button class="edit-btn" id="editSampleLot" onclick="toggleEditField('sampleLot', 'editSampleLot')">✏ Edit</button>
+  </div>
+  <div class="row">
+    <label>Stop Loss Distance (points):</label>
+    <input id="samplePoints" type="number" value="3500" readonly>
+    <button class="edit-btn" id="editSamplePoints" onclick="toggleEditField('samplePoints', 'editSamplePoints')">✏ Edit</button>
+  </div>
+  <div class="row">
+    <label>Actual USD Risk of Sample Trade:</label>
+    <input id="sampleRisk" type="number" step="0.01" value="10" readonly>
+    <button class="edit-btn" id="editSampleRisk" onclick="toggleEditField('sampleRisk', 'editSampleRisk')">✏ Edit</button>
+  </div>
+</div>
+
+<!-- SECTION 3: Balance-Based Calculator -->
+<div class="section">
+  <h2>3. What Should I Trade?</h2>
+  <div class="row">
+    <label>Your Current Balance ($):</label>
+    <input id="currentBalance" type="number" step="0.01" value="" placeholder="e.g. 500">
+    <button onclick="calcFromBalance()">Calculate</button>
+  </div>
+  <div id="balanceResult"></div>
+</div>
+
+<script>
+const STORAGE_KEY = "xauusd_calc_v3";
+
+// Track edit state per field
+const editState = {};
+
+function toggleEditField(inputId, btnId) {
+  const input = document.getElementById(inputId);
+  const btn   = document.getElementById(btnId);
+  editState[inputId] = !editState[inputId];
+  const isEditing = editState[inputId];
+  input.readOnly = !isEditing;
+  if (isEditing) {
+    btn.textContent = "🔒 Lock";
+    btn.classList.add("active");
+    input.focus();
+    input.select();
+  } else {
+    btn.textContent = "✏ Edit";
+    btn.classList.remove("active");
+    saveState();
+  }
+}
+
+function saveState() {
+  const state = {
+    baseBalance:    document.getElementById("baseBalance").value,
+    sampleLot:      document.getElementById("sampleLot").value,
+    samplePoints:   document.getElementById("samplePoints").value,
+    sampleRisk:     document.getElementById("sampleRisk").value,
+    currentBalance: document.getElementById("currentBalance").value,
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  const n = document.getElementById("saved-notice");
+  n.style.display = "inline";
+  clearTimeout(n._t);
+  n._t = setTimeout(() => n.style.display = "none", 1500);
+}
+
+function loadState() {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (!raw) return;
+  try {
+    const s = JSON.parse(raw);
+    if (s.baseBalance)    document.getElementById("baseBalance").value    = s.baseBalance;
+    if (s.sampleLot)      document.getElementById("sampleLot").value      = s.sampleLot;
+    if (s.samplePoints)   document.getElementById("samplePoints").value   = s.samplePoints;
+    if (s.sampleRisk)     document.getElementById("sampleRisk").value     = s.sampleRisk;
+    if (s.currentBalance) document.getElementById("currentBalance").value = s.currentBalance;
+  } catch(e) {}
+}
+
+// Only save on input for the free field (currentBalance); locked fields save on lock
+document.getElementById("currentBalance").addEventListener("input", saveState);
+
+function generateChart() {
+  const base = parseFloat(document.getElementById("baseBalance").value);
+  let html = "<table><tr><th>Lot Size</th><th>Balance Needed</th><th>Growth To Next Step</th></tr>";
+  for (let i = 1; i <= 100; i++) {
+    const lot     = i / 100;
+    const balance = base * i;
+    const growth  = (0.01 / lot) * 100;
+    html += `<tr>
+      <td>${lot.toFixed(2)}</td>
+      <td>$${balance.toFixed(2)}</td>
+      <td>${growth.toFixed(2)}%</td>
+    </tr>`;
+  }
+  html += "</table>";
+  document.getElementById("chart").innerHTML = html;
+}
+
+function calcFromBalance() {
+  const balance     = parseFloat(document.getElementById("currentBalance").value);
+  const baseBalance = parseFloat(document.getElementById("baseBalance").value);
+  const sampleLot   = parseFloat(document.getElementById("sampleLot").value);
+  const sampleRisk  = parseFloat(document.getElementById("sampleRisk").value);
+
+  if (!balance || balance <= 0) {
+    document.getElementById("balanceResult").innerHTML =
+      `<p style="color:red;">Please enter a valid balance.</p>`;
+    return;
+  }
+
+  const rawLots     = balance / baseBalance;
+  const safeLot     = Math.max(Math.floor(rawLots) * 0.01, 0.01);
+  const riskPerLot  = sampleRisk / sampleLot;
+  const stopLossUSD = riskPerLot * safeLot;
+
+  document.getElementById("balanceResult").innerHTML = `
+    <div class="result-box">
+      <h3>Recommended for $${balance.toFixed(2)} balance</h3>
+      <div class="result-row"><span>Lot Size:</span><span>${safeLot.toFixed(2)} lots</span></div>
+      <div class="result-row"><span>Estimated Stop Loss Risk:</span><span>$${stopLossUSD.toFixed(2)}</span></div>
+    </div>`;
+}
+
+loadState();
+generateChart();
+if (document.getElementById("currentBalance").value) calcFromBalance();
+</script>
+</body>
+</html>
